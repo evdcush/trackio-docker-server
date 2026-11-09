@@ -1,0 +1,129 @@
+name: trackio-local
+
+# LOCAL TRACKIO DASHBOARD
+# =======================
+# One private, self-hosted Trackio server: the dashboard plus the HTTP API that
+# training scripts log to. Clients send metrics, media and artifacts over HTTP;
+# only this container touches the SQLite store.
+#
+# SERVING:
+#   Host/UI:        http://127.0.0.1:7860
+#   Docker clients: http://trackio:7860
+#   Health:         GET /version
+#
+# TAILSCALE UI:
+#   tailscale serve --bg --https=8445 http://127.0.0.1:7860
+#   ACCESS: https://<device>.<tailnet>.ts.net:8445
+#   If TRACKIO_HOST_PORT is overridden in .env, update the Tailscale target too.
+#
+# RUNNING:
+#   docker network inspect ai-backend >/dev/null
+#   cp .env.example .env            # then set TRACKIO_WRITE_TOKEN
+#   mkdir -p data/trackio data/workspace   # before first up: Docker would
+#                                          # create them root-owned
+#                                          # (unwritable for TRACKIO_UID)
+#   docker compose up -d --build
+#   ./scripts/smoke-test.sh
+#
+# CLIENTS (no code changes; trackio.init() reads both):
+#   TRACKIO_SERVER_URL=http://127.0.0.1:7860    # host; http://trackio:7860 in Docker
+#   TRACKIO_WRITE_TOKEN=<value from .env>
+#   Keep the client trackio version the same as TRACKIO_VERSION.
+#
+# STORAGE:
+#   ./data/trackio   TRACKIO_DIR: per-project SQLite databases, media/, artifacts/
+#   Back up while stopped, or with `sqlite3 <db> ".backup ..."` while running.
+#
+# SECURITY:
+#   Port 7860 is bound to localhost only; remote browser access is
+#   private-tailnet only. Reading the dashboard needs no login. Logging,
+#   uploads, renames and deletes need the write token: clients send it as a
+#   header, and the dashboard takes it in Settings for UI write actions.
+#   Trackio prints the write-access URL (with the token) to the container log
+#   at startup, so treat `docker compose logs` as secret.
+
+networks:
+  ai-backend:
+    external: true
+
+x-trackio-image: &trackio-image
+  build:
+    context: .
+    args:
+      TRACKIO_VERSION: ${TRACKIO_VERSION:-0.45.0}
+      TRACKIO_UID: ${TRACKIO_UID:-1000}
+      TRACKIO_GID: ${TRACKIO_GID:-1000}
+  image: local/trackio:${TRACKIO_VERSION:-0.45.0}
+
+services:
+  trackio:
+    <<: *trackio-image
+    container_name: trackio
+    restart: unless-stopped
+    init: true
+
+    # `trackio show` blocks in a non-interactive process; the browser it tries
+    # to open does not exist in the container, which is harmless.
+    command:
+      - trackio
+      - show
+      - --host=0.0.0.0
+      - --no-footer
+
+    environment:
+      TZ: ${TZ:-Asia/Tokyo}
+      GRADIO_SERVER_PORT: "7860"
+      TRACKIO_DIR: /data/trackio
+      TRACKIO_WRITE_TOKEN: ${TRACKIO_WRITE_TOKEN:?Set TRACKIO_WRITE_TOKEN in .env}
+      TRACKIO_TABLE_TRUNCATE_LENGTH: ${TRACKIO_TABLE_TRUNCATE_LENGTH:-250}
+      TRACKIO_PLOT_ORDER: ${TRACKIO_PLOT_ORDER:-}
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+
+    ports:
+      - "127.0.0.1:${TRACKIO_HOST_PORT:-7860}:7860"
+
+    volumes:
+      - ./data/trackio:/data/trackio:rw
+
+    networks:
+      - ai-backend
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:7860/version', timeout=3).read()
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # One-shot client environment for the smoke test and ad-hoc scripts, with
+  # the same trackio version as the server. Starts only with --profile tools.
+  trackio-tools:
+    <<: *trackio-image
+    profiles: ["tools"]
+    init: true
+    working_dir: /workspace
+
+    depends_on:
+      trackio:
+        condition: service_healthy
+
+    environment:
+      TZ: ${TZ:-Asia/Tokyo}
+      TRACKIO_SERVER_URL: http://trackio:7860
+      TRACKIO_WRITE_TOKEN: ${TRACKIO_WRITE_TOKEN:?Set TRACKIO_WRITE_TOKEN in .env}
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+
+    volumes:
+      - ./tools:/opt/trackio-tools:ro
+      - ${TRACKIO_TOOLS_WORKSPACE:-./data/workspace}:/workspace:rw
+
+    networks:
+      - ai-backend
