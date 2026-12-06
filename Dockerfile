@@ -25,4 +25,4 @@ WORKDIR /home/trackio
 USER trackio
 EXPOSE 7860
 
-CMD ["trackio", "show", "--host=0.0.0.0", "--no-footer"]
+CMD ["trackio", "show", "--host=0.0.0.0", "--mcp-server", "--no-footer"]
