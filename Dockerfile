@@ -11,7 +11,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 # Trackio 0.45 is pure Python on Starlette/uvicorn with prebuilt wheels for
 # its few compiled dependencies, so no build toolchain is needed.
-RUN pip install "trackio==${TRACKIO_VERSION}" \
+RUN pip install "trackio[mcp,spaces,tensorboard]==${TRACKIO_VERSION}" \
     && groupadd --gid "${TRACKIO_GID}" trackio \
     && useradd --uid "${TRACKIO_UID}" --gid trackio --create-home --home-dir /home/trackio trackio \
     && mkdir -p /data/trackio /workspace \
