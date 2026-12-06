@@ -1,3 +1,0 @@
-# image only needs the Dockerfile; keep data and secrets out of the build ctxt
-*
-!Dockerfile
